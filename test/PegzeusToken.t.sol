@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
 
-import {Test} from "forge-std/Test.sol";
+import {Test, Vm} from "forge-std/Test.sol";
 import {IERC20Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 import {PegzeusToken} from "../src/PegzeusToken.sol";
 
@@ -49,8 +49,20 @@ contract PegzeusTokenTest is Test {
         address predicted = vm.computeCreateAddress(alice, vm.getNonce(alice));
         vm.expectEmit(true, true, true, true, predicted);
         emit Transfer(address(0), alice, SUPPLY);
+        vm.recordLogs();
         vm.prank(alice);
         PegzeusToken fresh = new PegzeusToken();
+        // expectEmit checks that the mint occurred, but would also accept additional mints.
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        uint256 mints;
+        for (uint256 i = 0; i < logs.length; i++) {
+            bytes32[] memory topics = logs[i].topics;
+            if (logs[i].emitter == predicted && topics.length == 3 && topics[0] == Transfer.selector && topics[1] == 0)
+            {
+                mints++;
+            }
+        }
+        assertEq(mints, 1);
         assertEq(address(fresh), predicted);
         assertEq(fresh.balanceOf(alice), SUPPLY);
         assertEq(fresh.totalSupply(), SUPPLY);
@@ -84,12 +96,17 @@ contract PegzeusTokenTest is Test {
     }
 
     function test_transferOfZeroSucceeds() public {
+        vm.expectEmit(address(token));
+        emit Transfer(alice, bob, 0);
         vm.prank(alice);
         assertTrue(token.transfer(bob, 0));
+        assertEq(token.balanceOf(alice), 0);
         assertEq(token.balanceOf(bob), 0);
     }
 
     function test_transferToSelfChangesNothing() public {
+        vm.expectEmit(address(token));
+        emit Transfer(deployer, deployer, 5 ether);
         vm.prank(deployer);
         assertTrue(token.transfer(deployer, 5 ether));
         assertEq(token.balanceOf(deployer), SUPPLY);
@@ -216,6 +233,9 @@ contract PegzeusTokenTest is Test {
         vm.expectRevert(abi.encodeWithSelector(IERC20Errors.ERC20InvalidReceiver.selector, address(0)));
         vm.prank(alice);
         token.transferFrom(deployer, address(0), 1 ether);
+        assertEq(token.allowance(deployer, alice), 50 ether);
+        assertEq(token.balanceOf(deployer), SUPPLY);
+        assertEq(token.totalSupply(), SUPPLY);
     }
 
     function test_anAllowanceIsOnlyTheSpenders() public {
